@@ -75,6 +75,8 @@ CREATE TABLE IF NOT EXISTS public.transfers (
   to_name           TEXT NOT NULL,
   to_account_number TEXT NOT NULL DEFAULT '',
   to_bank           TEXT NOT NULL DEFAULT 'Vaultstone Bank',
+  to_routing_number TEXT NOT NULL DEFAULT '',
+  to_account_type   TEXT NOT NULL DEFAULT '',
   amount            NUMERIC(15,2) NOT NULL CHECK (amount > 0),
   currency          TEXT NOT NULL DEFAULT 'USD',
   note              TEXT NOT NULL DEFAULT '',
@@ -87,6 +89,10 @@ CREATE TABLE IF NOT EXISTS public.transfers (
   processed_at      TIMESTAMPTZ,
   updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- Migration for existing databases (external transfer bank details)
+ALTER TABLE public.transfers ADD COLUMN IF NOT EXISTS to_routing_number TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.transfers ADD COLUMN IF NOT EXISTS to_account_type   TEXT NOT NULL DEFAULT '';
 
 -- 5. TRANSACTIONS
 CREATE TABLE IF NOT EXISTS public.transactions (

@@ -1209,6 +1209,23 @@ function renderPendingKYC() {
   });
 }
 
+/* Transfer fields are user-supplied; escape before rendering in the admin UI */
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, ch => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
+function renderTransferDestination(t) {
+  const name = escapeHtml(t.toName);
+  if (t.type !== 'external') return name;
+  return `${name}
+    <div style="font-size:0.75rem;color:var(--muted2);line-height:1.5">
+      ${escapeHtml(t.toBank) || '—'} · ${escapeHtml(t.toAccountType) || 'account'}<br>
+      Acct ${escapeHtml(t.toAccountNumber) || '—'} · Routing ${escapeHtml(t.toRoutingNumber) || '—'}
+    </div>`;
+}
+
 function renderPendingTransfers() {
   if (typeof VaultStore === 'undefined') return;
   const transfers = VaultStore.getPendingTransfers();
@@ -1255,8 +1272,8 @@ function renderPendingTransfers() {
           <tbody>
             ${transfers.map(t => `
               <tr>
-                <td style="font-weight:500">${t.fromName}</td>
-                <td>${t.toName}</td>
+                <td style="font-weight:500">${escapeHtml(t.fromName)}</td>
+                <td>${renderTransferDestination(t)}</td>
                 <td style="font-weight:600;color:var(--gold)">$${t.amount.toLocaleString()}</td>
                 <td><span class="badge ${t.type === 'internal' ? 'badge-green' : 'badge-blue'}">${t.type}</span></td>
                 <td style="color:var(--muted2);font-size:0.8rem">${new Date(t.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td>

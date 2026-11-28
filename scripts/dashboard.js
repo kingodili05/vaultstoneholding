@@ -376,6 +376,60 @@ function initAccountsPanel() {
 /* ───────────────────────────────────────────
    TRANSFERS PANEL
 ─────────────────────────────────────────── */
+/* ── Destination type (internal member vs external bank) ── */
+function getTransferMode() {
+  const active = document.querySelector('#transfer-mode-tabs .tab-btn.active');
+  return active?.dataset.transferMode === 'external' ? 'external' : 'internal';
+}
+
+function setTransferMode(mode) {
+  const isExternal = mode === 'external';
+  document.querySelectorAll('#transfer-mode-tabs .tab-btn').forEach(b => {
+    const isActive = b.dataset.transferMode === (isExternal ? 'external' : 'internal');
+    b.classList.toggle('active', isActive);
+    b.setAttribute('aria-selected', String(isActive));
+  });
+
+  const label   = document.getElementById('recipient-label');
+  const input   = document.getElementById('recipient-input');
+  const extEl   = document.getElementById('external-fields');
+  const infoEl  = document.getElementById('internal-recipient-info');
+  const dropdown = document.getElementById('recipient-dropdown');
+  const uidEl   = document.getElementById('recipient-uid');
+
+  if (label) label.textContent = isExternal ? 'Beneficiary Name' : 'Recipient';
+  if (input) {
+    input.placeholder = isExternal ? 'Full name on the receiving account' : 'Search name or email';
+    input.value = '';
+  }
+  if (uidEl)    uidEl.value = '';
+  if (extEl)    extEl.style.display  = isExternal ? 'block' : 'none';
+  if (infoEl)   infoEl.style.display = 'none';
+  if (dropdown) dropdown.classList.remove('visible');
+}
+
+/* ABA routing number: 9 digits + weighted checksum (3,7,1) divisible by 10 */
+function isValidRoutingNumber(value) {
+  if (!/^\d{9}$/.test(value)) return false;
+  const d = value.split('').map(Number);
+  const sum = 3 * (d[0] + d[3] + d[6]) + 7 * (d[1] + d[4] + d[7]) + (d[2] + d[5] + d[8]);
+  return sum % 10 === 0;
+}
+
+/* Returns { error } or { details } for the external-bank fields */
+function readExternalDetails() {
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const accountNumber = val('ext-account-number');
+  const bankName      = val('ext-bank-name');
+  const routing       = val('ext-routing');
+  const accountType   = val('ext-account-type') || 'checking';
+
+  if (!bankName) return { error: 'Enter the receiving bank name.' };
+  if (!/^\d{4,17}$/.test(accountNumber)) return { error: 'Account number must be 4–17 digits.' };
+  if (!isValidRoutingNumber(routing)) return { error: 'Enter a valid 9-digit routing number.' };
+  return { details: { accountNumber, bankName, routing, accountType } };
+}
+
 function initTransfersPanel() {
   /* ── Security Restriction: locked accounts cannot initiate transfers ── */
   const _lockedUser = (typeof VaultStore !== 'undefined') && VaultStore.getCurrentUser();
@@ -465,14 +519,11 @@ function initTransfersPanel() {
       if (!val) {
         dropdown.classList.remove('visible');
         if (internalInfo) internalInfo.style.display = 'none';
-        if (extFields)    extFields.style.display    = 'none';
         return;
       }
 
-      /* "External" keyword → show bank details fields */
-      if (val === 'external' || val.startsWith('external ')) {
-        if (extFields)    extFields.style.display    = 'block';
-        if (internalInfo) internalInfo.style.display = 'none';
+      /* External mode: free-text beneficiary name, no member search */
+      if (getTransferMode() === 'external') {
         dropdown.classList.remove('visible');
         return;
       }
@@ -533,6 +584,13 @@ function initTransfersPanel() {
 
   /* ── Click events (dropdown select, clear button, close dropdown) ── */
   panel.addEventListener('click', e => {
+    /* Destination type toggle (Vaultstone member / External bank) */
+    const modeBtn = e.target.closest('[data-transfer-mode]');
+    if (modeBtn) {
+      setTransferMode(modeBtn.dataset.transferMode);
+      return;
+    }
+
     /* Recipient dropdown item selected */
     const item = e.target.closest('.recipient-item');
     if (item) {
@@ -561,12 +619,10 @@ function initTransfersPanel() {
       const recipientUid   = document.getElementById('recipient-uid');
       const dropdown       = document.getElementById('recipient-dropdown');
       const internalInfo   = document.getElementById('internal-recipient-info');
-      const extFields      = document.getElementById('external-fields');
       if (recipientInput) recipientInput.value      = '';
       if (recipientUid)   recipientUid.value        = '';
       if (dropdown)       dropdown.classList.remove('visible');
       if (internalInfo)   internalInfo.style.display = 'none';
-      if (extFields)      extFields.style.display    = 'none';
       return;
     }
   });
@@ -1258,12 +1314,29 @@ function wireTransferForm(user) {
       return;
     }
 
-    // Prefer the UID captured when the user selected from the dropdown
-    const selectedUid = document.getElementById('recipient-uid')?.value || '';
-    const allUsers    = VaultStore.getUsers();
-    const recipUser   = selectedUid
-      ? allUsers.find(u => u.id === selectedUid)
-      : allUsers.find(u => u.name.toLowerCase() === recipient.toLowerCase() && u.id !== user.id);
+    const isExternal = getTransferMode() === 'external';
+    let recipUser = null;
+    let ext       = null;
+
+    if (isExternal) {
+      const parsed = readExternalDetails();
+      if (parsed.error) {
+        showToast(parsed.error, 'warning');
+        return;
+      }
+      ext = parsed.details;
+    } else {
+      // Prefer the UID captured when the user selected from the dropdown
+      const selectedUid = document.getElementById('recipient-uid')?.value || '';
+      const allUsers    = VaultStore.getUsers();
+      recipUser = selectedUid
+        ? allUsers.find(u => u.id === selectedUid)
+        : allUsers.find(u => u.name.toLowerCase() === recipient.toLowerCase() && u.id !== user.id);
+      if (!recipUser) {
+        showToast('Select a Vaultstone member, or switch to External Bank.', 'warning');
+        return;
+      }
+    }
 
     const btn = form.querySelector('[type=submit]');
     if (btn) { btn.disabled = true; btn.classList.add('loading'); }
@@ -1271,14 +1344,16 @@ function wireTransferForm(user) {
     const result = await VaultStore.createTransfer({
       fromUserId:      user.id,
       fromName:        user.name,
-      toUserId:        recipUser?.id || null,
+      toUserId:        isExternal ? null : recipUser.id,
       toName:          recipient,
-      toAccountNumber: recipUser?.accountNumber || document.getElementById('ext-account-number')?.value || '',
-      toBank:          recipUser ? 'Vaultstone Bank' : (document.getElementById('ext-bank-name')?.value || 'External Bank'),
+      toAccountNumber: isExternal ? ext.accountNumber : (recipUser.accountNumber || ''),
+      toBank:          isExternal ? ext.bankName : 'Vaultstone Bank',
+      toRoutingNumber: isExternal ? ext.routing : '',
+      toAccountType:   isExternal ? ext.accountType : '',
       amount,
       currency:        currencyEl?.value || 'USD',
       note:            noteInput?.value?.trim() || '',
-      type:            recipUser ? 'internal' : 'external',
+      type:            isExternal ? 'external' : 'internal',
     });
 
     if (btn) { btn.disabled = false; btn.classList.remove('loading'); }
@@ -1295,12 +1370,9 @@ function wireTransferForm(user) {
 
     const _resetForm = () => {
       form.reset();
+      setTransferMode('internal');
       if (destName) destName.textContent = 'Recipient';
-      const infoEl = document.getElementById('internal-recipient-info');
-      const extEl  = document.getElementById('external-fields');
       const sumEl  = document.getElementById('transfer-summary');
-      if (infoEl) infoEl.style.display = 'none';
-      if (extEl)  extEl.style.display  = 'none';
       if (sumEl)  sumEl.style.display  = 'none';
       ['fee-amount','fee-display','fee-total'].forEach(id => {
         const el = document.getElementById(id);

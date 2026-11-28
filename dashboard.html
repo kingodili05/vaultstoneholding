@@ -526,11 +526,16 @@
               <form id="transfer-form" novalidate>
                 <!-- Hidden field stores the selected internal recipient's user ID -->
                 <input type="hidden" id="recipient-uid" value="" />
+                <!-- Destination type: Vaultstone member vs external bank -->
+                <div class="tabs" id="transfer-mode-tabs" role="tablist" aria-label="Destination type" style="margin-bottom:1.25rem">
+                  <button type="button" class="tab-btn active" data-transfer-mode="internal" role="tab" aria-selected="true">Vaultstone Member</button>
+                  <button type="button" class="tab-btn" data-transfer-mode="external" role="tab" aria-selected="false">External Bank</button>
+                </div>
                 <!-- Recipient search -->
                 <div class="form-group" style="position:relative">
-                  <label for="recipient-input">Recipient</label>
+                  <label for="recipient-input" id="recipient-label">Recipient</label>
                   <input id="recipient-input" class="input" type="text"
-                    placeholder="Search name or email, or type 'External'" autocomplete="off" required />
+                    placeholder="Search name or email" autocomplete="off" required />
                   <div id="recipient-dropdown" class="recipient-dropdown" role="listbox" aria-label="Contact suggestions"></div>
                 </div>
 
@@ -551,16 +556,25 @@
                   <div class="form-row">
                     <div class="form-group">
                       <label for="ext-account-number">Account Number</label>
-                      <input id="ext-account-number" class="input" type="text" placeholder="Account number" />
+                      <input id="ext-account-number" class="input" type="text" inputmode="numeric" autocomplete="off" maxlength="17" placeholder="4–17 digits" />
                     </div>
                     <div class="form-group">
                       <label for="ext-bank-name">Bank Name</label>
                       <input id="ext-bank-name" class="input" type="text" placeholder="Receiving bank" />
                     </div>
                   </div>
-                  <div class="form-group">
-                    <label for="ext-routing">Routing Number</label>
-                    <input id="ext-routing" class="input" type="text" placeholder="9-digit routing number" />
+                  <div class="form-row">
+                    <div class="form-group">
+                      <label for="ext-routing">Routing Number</label>
+                      <input id="ext-routing" class="input" type="text" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="9-digit routing number" />
+                    </div>
+                    <div class="form-group">
+                      <label for="ext-account-type">Account Type</label>
+                      <select id="ext-account-type" class="input">
+                        <option value="checking" selected>Checking</option>
+                        <option value="savings">Savings</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 
