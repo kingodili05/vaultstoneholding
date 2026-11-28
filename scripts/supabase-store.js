@@ -110,6 +110,7 @@ const VaultStore = (() => {
       toRoutingNumber: t.to_routing_number || '',
       toAccountType:   t.to_account_type   || '',
       amount:          parseFloat(t.amount),
+      fee:             parseFloat(t.fee) || 0,
       currency:        t.currency,
       note:            t.note,
       type:            t.type,

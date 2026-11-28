@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS public.transfers (
   to_routing_number TEXT NOT NULL DEFAULT '',
   to_account_type   TEXT NOT NULL DEFAULT '',
   amount            NUMERIC(15,2) NOT NULL CHECK (amount > 0),
+  fee               NUMERIC(15,2) NOT NULL DEFAULT 0 CHECK (fee >= 0),
   currency          TEXT NOT NULL DEFAULT 'USD',
   note              TEXT NOT NULL DEFAULT '',
   type              TEXT NOT NULL CHECK (type IN ('internal','external')),
@@ -93,6 +94,7 @@ CREATE TABLE IF NOT EXISTS public.transfers (
 -- Migration for existing databases (external transfer bank details)
 ALTER TABLE public.transfers ADD COLUMN IF NOT EXISTS to_routing_number TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.transfers ADD COLUMN IF NOT EXISTS to_account_type   TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.transfers ADD COLUMN IF NOT EXISTS fee NUMERIC(15,2) NOT NULL DEFAULT 0 CHECK (fee >= 0);
 
 -- 5. TRANSACTIONS
 CREATE TABLE IF NOT EXISTS public.transactions (
@@ -257,6 +259,26 @@ RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER STABLE SET search_path = public AS
   SELECT COALESCE(auth.role(), '') = 'service_role' OR public.is_admin();
 $$;
 
+-- Processing fee: 0.1% on transfers of $10,000 or more (keep in sync with dashboard.js)
+CREATE OR REPLACE FUNCTION public.transfer_fee(p_amount NUMERIC)
+RETURNS NUMERIC LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN p_amount >= 10000 THEN ROUND(p_amount * 0.001, 2) ELSE 0 END;
+$$;
+
+-- The fee is always computed server-side; a client-supplied value is ignored
+CREATE OR REPLACE FUNCTION public.set_transfer_fee()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  NEW.fee := public.transfer_fee(NEW.amount);
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_transfers_set_fee ON public.transfers;
+CREATE TRIGGER trg_transfers_set_fee
+  BEFORE INSERT ON public.transfers
+  FOR EACH ROW EXECUTE FUNCTION public.set_transfer_fee();
+
 -- Approve a pending transfer atomically
 CREATE OR REPLACE FUNCTION public.approve_transfer(
   p_transfer_id UUID,
@@ -290,7 +312,7 @@ BEGIN
   WHERE user_id = v_t.from_user_id AND type = 'checking'
   FOR UPDATE;
 
-  IF v_sender_bal < v_t.amount THEN
+  IF v_sender_bal < v_t.amount + v_t.fee THEN
     UPDATE public.transfers
     SET status = 'rejected',
         rejection_reason = 'Insufficient funds at time of processing.',
@@ -306,9 +328,9 @@ BEGIN
     RETURN json_build_object('ok', false, 'error', 'Insufficient funds.');
   END IF;
 
-  -- Deduct from sender
+  -- Deduct amount + processing fee from sender
   UPDATE public.accounts
-  SET balance = balance - v_t.amount
+  SET balance = balance - (v_t.amount + v_t.fee)
   WHERE user_id = v_t.from_user_id AND type = 'checking'
   RETURNING balance INTO v_sender_bal;
 
@@ -331,10 +353,21 @@ BEGIN
   INSERT INTO public.transactions
     (user_id, type, amount, balance_after, description, category, merchant, status, transfer_id)
   VALUES (
-    v_t.from_user_id, 'debit', v_t.amount, v_sender_bal,
+    v_t.from_user_id, 'debit', v_t.amount, v_sender_bal + v_t.fee,
     'Transfer to ' || v_t.to_name,
     'Transfer', v_t.to_name, 'completed', p_transfer_id
   );
+
+  -- Separate debit for the processing fee
+  IF v_t.fee > 0 THEN
+    INSERT INTO public.transactions
+      (user_id, type, amount, balance_after, description, category, merchant, status, transfer_id)
+    VALUES (
+      v_t.from_user_id, 'debit', v_t.fee, v_sender_bal,
+      'Processing fee: transfer to ' || v_t.to_name,
+      'Fees', 'Vaultstone Bank', 'completed', p_transfer_id
+    );
+  END IF;
 
   -- Credit transaction for recipient
   IF v_t.to_user_id IS NOT NULL THEN

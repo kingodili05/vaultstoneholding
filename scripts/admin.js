@@ -1274,7 +1274,7 @@ function renderPendingTransfers() {
               <tr>
                 <td style="font-weight:500">${escapeHtml(t.fromName)}</td>
                 <td>${renderTransferDestination(t)}</td>
-                <td style="font-weight:600;color:var(--gold)">$${t.amount.toLocaleString()}</td>
+                <td style="font-weight:600;color:var(--gold)">$${t.amount.toLocaleString()}${t.fee > 0 ? `<div style="font-size:0.75rem;font-weight:400;color:var(--muted2)">+ $${t.fee.toLocaleString()} fee</div>` : ''}</td>
                 <td><span class="badge ${t.type === 'internal' ? 'badge-green' : 'badge-blue'}">${t.type}</span></td>
                 <td style="color:var(--muted2);font-size:0.8rem">${new Date(t.createdAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</td>
                 <td>

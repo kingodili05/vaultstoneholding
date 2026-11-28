@@ -376,6 +376,15 @@ function initAccountsPanel() {
 /* ───────────────────────────────────────────
    TRANSFERS PANEL
 ─────────────────────────────────────────── */
+/* Processing fee: display + pre-check only. The database trigger is the source of truth
+   (public.transfer_fee in schema.sql) — keep these constants in sync. */
+const TRANSFER_FEE_THRESHOLD = 10000;
+const TRANSFER_FEE_RATE      = 0.001;
+
+function computeTransferFee(amount) {
+  return amount >= TRANSFER_FEE_THRESHOLD ? Math.round(amount * TRANSFER_FEE_RATE * 100) / 100 : 0;
+}
+
 /* ── Destination type (internal member vs external bank) ── */
 function getTransferMode() {
   const active = document.querySelector('#transfer-mode-tabs .tab-btn.active');
@@ -558,7 +567,7 @@ function initTransfersPanel() {
     /* Live fee calculation */
     if (e.target.id === 'transfer-amount') {
       const amount = parseFloat(e.target.value) || 0;
-      const fee    = amount >= 10000 ? +(amount * 0.001).toFixed(2) : 0;
+      const fee    = computeTransferFee(amount);
       const total  = amount + fee;
       const fmt    = v => '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const feeAmountEl  = document.getElementById('fee-amount');
@@ -1309,8 +1318,8 @@ function wireTransferForm(user) {
       showToast('Please fill in recipient and amount.', 'warning');
       return;
     }
-    if (amount > user.balance) {
-      showToast('Insufficient funds for this transfer.', 'error');
+    if (amount + computeTransferFee(amount) > user.balance) {
+      showToast('Insufficient funds for this transfer, including the processing fee.', 'error');
       return;
     }
 
