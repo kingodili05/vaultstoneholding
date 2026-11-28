@@ -251,6 +251,12 @@ $$;
 -- TRANSFER OPERATIONS  (SECURITY DEFINER — bypasses RLS)
 -- =============================================================
 
+-- True for a signed-in admin, or for the service role (server-side scripts)
+CREATE OR REPLACE FUNCTION public.is_admin_or_service()
+RETURNS BOOLEAN LANGUAGE sql SECURITY DEFINER STABLE SET search_path = public AS $$
+  SELECT COALESCE(auth.role(), '') = 'service_role' OR public.is_admin();
+$$;
+
 -- Approve a pending transfer atomically
 CREATE OR REPLACE FUNCTION public.approve_transfer(
   p_transfer_id UUID,
@@ -262,6 +268,12 @@ DECLARE
   v_sender_bal  NUMERIC;
   v_recip_bal   NUMERIC;
 BEGIN
+  -- Only admins (or the service role, e.g. seed scripts) may approve
+  IF NOT public.is_admin_or_service() THEN
+    RETURN json_build_object('ok', false, 'error', 'Forbidden: admin access required.');
+  END IF;
+  p_admin_id := COALESCE(auth.uid(), p_admin_id);
+
   -- Lock and load the transfer row
   SELECT * INTO v_t
   FROM public.transfers
@@ -363,9 +375,16 @@ RETURNS JSON LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   v_t public.transfers%ROWTYPE;
 BEGIN
+  -- Only admins (or the service role) may reject
+  IF NOT public.is_admin_or_service() THEN
+    RETURN json_build_object('ok', false, 'error', 'Forbidden: admin access required.');
+  END IF;
+  p_admin_id := COALESCE(auth.uid(), p_admin_id);
+
   SELECT * INTO v_t
   FROM public.transfers
-  WHERE id = p_transfer_id AND status = 'pending';
+  WHERE id = p_transfer_id AND status = 'pending'
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RETURN json_build_object('ok', false, 'error', 'Transfer not found or already processed.');
@@ -387,6 +406,12 @@ BEGIN
   RETURN json_build_object('ok', true);
 END;
 $$;
+
+-- Anonymous callers must never reach the transfer RPCs
+REVOKE EXECUTE ON FUNCTION public.approve_transfer(UUID, UUID) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.reject_transfer(UUID, UUID, TEXT) FROM PUBLIC, anon;
+GRANT  EXECUTE ON FUNCTION public.approve_transfer(UUID, UUID) TO authenticated, service_role;
+GRANT  EXECUTE ON FUNCTION public.reject_transfer(UUID, UUID, TEXT) TO authenticated, service_role;
 
 -- =============================================================
 -- ACCOUNT STATUS  (admin only)
@@ -557,8 +582,9 @@ CREATE POLICY "transfers_select" ON public.transfers
 CREATE POLICY "transfers_insert_own" ON public.transfers
   FOR INSERT WITH CHECK (from_user_id = auth.uid());
 
-CREATE POLICY "transfers_update_system" ON public.transfers
-  FOR UPDATE USING (true);
+-- Only admins may update transfer rows directly (users can only INSERT their own)
+CREATE POLICY "transfers_update_admin" ON public.transfers
+  FOR UPDATE USING (public.is_admin());
 
 -- TRANSACTIONS
 CREATE POLICY "transactions_select" ON public.transactions
