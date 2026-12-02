@@ -987,6 +987,36 @@ const VaultStore = (() => {
     if (_notifCache[userId]) _notifCache[userId].forEach(n => { n.read = true; });
   }
 
+  async function adminListNotifications(userId) {
+    const { data, error } = await sb.from('notifications')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error) return { ok: false, error: error.message };
+    return { ok: true, notifications: data.map(_flattenNotif) };
+  }
+
+  // RLS skips rows it won't delete instead of raising, so check what came back.
+  async function _deleteNotificationsWhere(column, value) {
+    const { data, error } = await sb.from('notifications').delete().eq(column, value).select('id');
+    if (error) return { ok: false, error: error.message };
+    if (!data.length) return { ok: false, error: 'Nothing was deleted.' };
+    const dead = new Set(data.map(row => row.id));
+    Object.keys(_notifCache).forEach(userId => {
+      _notifCache[userId] = _notifCache[userId].filter(n => !dead.has(n.id));
+    });
+    return { ok: true, deleted: data.length };
+  }
+
+  function deleteNotification(id) {
+    return _deleteNotificationsWhere('id', id);
+  }
+
+  function clearNotifications(userId) {
+    return _deleteNotificationsWhere('user_id', userId);
+  }
+
   /* ═══════════════════════════════════════════════════════════
      KYC
   ═══════════════════════════════════════════════════════════ */
@@ -1144,6 +1174,7 @@ const VaultStore = (() => {
     // Notifications
     getNotifications, getUnreadCount, addNotification,
     markNotificationRead, markAllRead,
+    adminListNotifications, deleteNotification, clearNotifications,
     // KYC
     submitKYC, approveKYC, rejectKYC, uploadKYCFile,
     // Real-time

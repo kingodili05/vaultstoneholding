@@ -633,6 +633,12 @@ CREATE POLICY "notif_select_own" ON public.notifications
 CREATE POLICY "notif_update_own" ON public.notifications
   FOR UPDATE USING (user_id = auth.uid());
 
+CREATE POLICY "notif_select_admin" ON public.notifications
+  FOR SELECT USING (public.is_admin());
+
+CREATE POLICY "notif_delete_own_or_admin" ON public.notifications
+  FOR DELETE USING (user_id = auth.uid() OR public.is_admin());
+
 CREATE POLICY "notif_insert_system" ON public.notifications
   FOR INSERT WITH CHECK (true);
 

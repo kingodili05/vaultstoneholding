@@ -1233,6 +1233,16 @@ function renderStatements(userId) {
 }
 
 /* ── Notifications drawer ── */
+function escapeNotifText(value) {
+  return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function removeNotifications(userId, request) {
+  const res = await request;
+  if (!res.ok && typeof showToast === 'function') showToast(res.error || 'Delete failed.', 'error');
+  loadNotifications(userId);
+}
+
 function loadNotifications(userId) {
   if (typeof VaultStore === 'undefined') return;
   const notifs = VaultStore.getNotifications(userId);
@@ -1248,6 +1258,16 @@ function loadNotifications(userId) {
   }
   if (labelEl) labelEl.textContent = unread > 0 ? `${unread} unread notification${unread !== 1 ? 's' : ''}` : 'All caught up';
 
+  const clearBtn = document.getElementById('clear-notifs-btn');
+  if (clearBtn) {
+    clearBtn.disabled = !notifs.length;
+    clearBtn.onclick = () => {
+      if (confirm('Delete all notifications? This cannot be undone.')) {
+        removeNotifications(userId, VaultStore.clearNotifications(userId));
+      }
+    };
+  }
+
   if (listEl) {
     if (!notifs.length) {
       listEl.innerHTML = '<div style="text-align:center;padding:2.5rem 1rem;color:var(--muted)">No notifications yet.</div>';
@@ -1262,13 +1282,22 @@ function loadNotifications(userId) {
         <div style="display:flex;gap:0.75rem;align-items:flex-start">
           <div style="width:8px;height:8px;border-radius:50%;background:${typeColors[n.type] || 'var(--muted)'};flex-shrink:0;margin-top:0.35rem"></div>
           <div style="flex:1;min-width:0">
-            <div style="font-size:0.875rem;font-weight:${n.read ? '400' : '600'}">${n.title}</div>
-            <div style="font-size:0.8125rem;color:var(--muted);line-height:1.5;margin-top:0.2rem">${n.message}</div>
+            <div style="font-size:0.875rem;font-weight:${n.read ? '400' : '600'}">${escapeNotifText(n.title)}</div>
+            <div style="font-size:0.8125rem;color:var(--muted);line-height:1.5;margin-top:0.2rem">${escapeNotifText(n.message)}</div>
             <div style="font-size:0.75rem;color:var(--muted2);margin-top:0.35rem">${time}</div>
           </div>
+          <button type="button" class="modal-close notif-delete" aria-label="Delete notification" style="flex-shrink:0">&times;</button>
         </div>
       </div>`;
     }).join('');
+
+    listEl.querySelectorAll('.notif-delete').forEach(btn => {
+      btn.addEventListener('click', e => {
+        e.stopPropagation();
+        btn.disabled = true;
+        removeNotifications(userId, VaultStore.deleteNotification(btn.closest('.notif-item').dataset.id));
+      });
+    });
 
     listEl.querySelectorAll('.notif-item').forEach(item => {
       item.addEventListener('click', () => {
