@@ -29,11 +29,14 @@ function getFormData() {
 /* ── Draft persistence ─────────────────────────────────────── */
 const DRAFT_KEY = 'vaultstone_signup_draft';
 
-function saveDraft(step) {
+// `registered` is true only once signUp() has succeeded. A step-4 draft without it
+// must never be restored as step 4: the password isn't stored, so signUp could not be retried.
+function saveDraft(step, registered = false) {
   const d = getFormData();
   try {
     sessionStorage.setItem(DRAFT_KEY, JSON.stringify({
       step,
+      registered,
       firstName:   d.firstName,
       lastName:    d.lastName,
       email:       d.email,
@@ -107,7 +110,8 @@ function wireNextSave() {
       const active = document.querySelector('.step-panel.active');
       if (!active) return;
       const completedStep = parseInt(active.id.replace('step-', ''), 10);
-      if (!isNaN(completedStep)) saveDraft(completedStep + 1);
+      // Never persist step 4 here — only registerAndSendOtp() does, after signUp succeeds
+      if (!isNaN(completedStep)) saveDraft(Math.min(completedStep + 1, 3));
     }, true);
   });
 }
@@ -124,8 +128,6 @@ let _skipNextStep4Send = false;
 async function registerAndSendOtp() {
   const { firstName, lastName, email, password, phone, country, dob, accountType } = getFormData();
   if (!email) return;
-
-  saveDraft(4);
 
   const sentEmailEl = document.getElementById('sent-email');
   if (sentEmailEl) sentEmailEl.textContent = email;
@@ -149,17 +151,20 @@ async function registerAndSendOtp() {
     if (raw.includes('already registered') || raw.includes('already exists')) {
       const resend = await VaultStore.resendConfirmation(email);
       if (!resend.ok) console.error('[signup] resendConfirmation failed:', resend.error);
+      else saveDraft(4, true);
       if (hint) hint.innerHTML =
         `Code resent to <strong>${email}</strong>. Check your inbox and spam folder.`;
     } else if (raw.includes('rate') || raw.includes('too many')) {
       if (hint) hint.innerHTML =
-        `<span style="color:#EF4444">Too many signup attempts. Wait 60 seconds then retry.</span>`;
+        `<span style="color:#EF4444">Too many signup attempts. Wait 60 seconds, then go back and tap Continue again.</span>`;
     } else {
-      if (hint) hint.innerHTML = `<span style="color:#EF4444">${result.error}</span>`;
+      if (hint) hint.textContent = `${result.error} — go back and tap Continue to try again.`;
+      if (hint) hint.style.color = '#EF4444';
     }
     return;
   }
 
+  saveDraft(4, true);
   if (hint) hint.innerHTML =
     `We've sent a 6-digit code to <strong>${email}</strong>. Enter it below.`;
 }
@@ -312,7 +317,11 @@ function runWhenReady(fn) {
     if (draft && draft.step > 1) {
       restoreFields(draft);
 
-      if (draft.step === 4) {
+      // Only resume at step 4 if signUp already succeeded; otherwise send them back
+      // to step 3 so they re-enter the password and registration actually runs.
+      const resumeStep = draft.step === 4 && !draft.registered ? 3 : draft.step;
+
+      if (resumeStep === 4) {
         _skipNextStep4Send = true;
         const sentEmailEl = document.getElementById('sent-email');
         if (sentEmailEl) sentEmailEl.textContent = draft.email || '';
@@ -320,7 +329,7 @@ function runWhenReady(fn) {
 
       const jump = () => {
         if (typeof window._signupGoToStep === 'function') {
-          window._signupGoToStep(draft.step);
+          window._signupGoToStep(resumeStep);
         }
       };
       document.readyState === 'loading' ? setTimeout(jump, 0) : jump();

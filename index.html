@@ -731,7 +731,7 @@
     // Dynamically load Supabase so the normal home-page visit stays lightweight
     await new Promise(resolve => {
       const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2';
+      s.src = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.1';
       s.onload = resolve; document.head.appendChild(s);
     });
     await new Promise(resolve => {
